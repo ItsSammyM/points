@@ -11,16 +11,18 @@ async fn main() {
         .add_system(poll_gamepads)
         .build_scheduler();
     
+    let rect = Rect::new(0.0, 0.0, screen_width(), screen_height());
+    let mut cam = Camera2D::from_display_rect(rect);
+    cam.zoom = Vec2::new(1. / rect.w * 2., 1. / rect.h * 2.);
+    set_camera(&cam);
+    
     loop {
-
-        
-        set_camera(&Camera2D::from_display_rect(Rect::new(0.0, 0.0, screen_width(), screen_height())));
-        clear_background(DARKGRAY);
+        clear_background(BLACK);
 
 
-        draw_circle(10.0, 10.0, 10.0, RED);
+        // draw_circle(10.0, 10.0, 10.0, RED);
 
-        // app.run();
+        app.run();
 
         next_frame().await;
     }
@@ -45,14 +47,13 @@ fn poll_gamepads(mut gamepads: ResMut<GamepadsResource>){
         println!("id: {:?}", gamepad.id());
         println!("X: {}", stick.0);
         println!("Y: {}", stick.1);
-        draw_circle(30.0*stick.0 + 25.0, 30.0*stick.1 + 50.0, 10.0, RED);
+        draw_circle(100.0*stick.0 + 100.0, -100.0*stick.1 + 100.0, 10.0, RED);
 
         let stick = gamepad.right_stick();
         println!("right x {}", stick.0);
-
         let a = gamepad.is_currently_pressed(Button::ActionRight);
         if a {println!("a is pressed")}
-        draw_circle(30.0*stick.0 + 75.0, 30.0*stick.1 + 50.0, 10.0, RED);
+        draw_circle(100.0*stick.0 + 200.0, -100.0*stick.1 + 100.0, 10.0, RED);
     }
 }
 
