@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ecs = { git = "https://github.com/ItsSammyM/ecs.git", branch = "main" }
+renet = "*"
+renet_netcode = "*"
+wincode = "*"
+shared = {path = "../shared"}

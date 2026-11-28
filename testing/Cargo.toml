@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-macroquad = "*"
-gamepads = "*"
 ecs = { git = "https://github.com/ItsSammyM/ecs.git", branch = "main" }
 renet = "*"
+sdl3 = { version = "0.18", features = ["build-from-source"] }
