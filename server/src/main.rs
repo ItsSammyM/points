@@ -1,48 +1,26 @@
 use std::{net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, time::{Duration, SystemTime}};
-use shared::Vec2;
+use shared::{SimulationPlugin, Vec2};
 use ecs::prelude::*;
 use renet::{ClientId, ConnectionConfig, DefaultChannel, RenetServer, ServerEvent};
 use renet_netcode::{NetcodeServerTransport, ServerAuthentication, ServerConfig};
 
-#[derive(Component)]
-struct PlayerID;
-
-struct WorldSize(Vec2);
-
-#[derive(Component)]
-struct GameObject;
-#[derive(Component)]
-struct BulletObject;
-#[derive(Component)]
-struct PlayerObject;
 
 
-#[derive(Component)]
-struct Health{
-    current: f32,
-    max: f32
-}
 
-#[derive(Component)]
-struct RigidbodyObject{
-    pos: Vec2,
-    vel: Vec2,
-    angle: f32,
-    angle_vel: f32,
-}
-#[derive(Component)]
-enum Collider{
-    Rectangle{
-        width: f32,
-        height: f32
-    },
-    Circle{
-        radius: f32,
-    }
-}
 
 fn main() {
     println!("Server Starting");
+    
+
+
+    SchedulerBuilder::new()
+        .add_plugin(SimulationPlugin)
+        .build_scheduler()
+        .run_blocking(10.0);
+
+
+
+
 
     let mut server = RenetServer::new(ConnectionConfig::default());
 
