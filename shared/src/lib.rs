@@ -2,41 +2,45 @@ use std::time::Duration;
 
 use ecs::prelude::*;
 pub use vec2::*;
+pub use server_client_message::*;
+use wincode::*;
 mod vec2;
+mod server_client_message;
 
-struct PlayerID;
-struct WorldSize(Vec2);
+pub struct PlayerID;
+pub struct WorldSize(Vec2);
 
 
 
 #[derive(Component)]
-struct GameObject;
+pub struct GameObject;
 #[derive(Component)]
-struct BulletObject;
+pub struct BulletObject;
 #[derive(Component)]
-struct PlayerObject;
+pub struct PlayerObject;
 #[derive(Component)]
-struct Gravity{
-    accel: f32
+pub struct Gravity{
+    pub accel: f32
 }
 
 
 
 #[derive(Component)]
-struct Health{
-    current: f32,
-    max: f32
+pub struct Health{
+    pub current: f32,
+    pub max: f32
 }
 
-#[derive(Component)]
-struct RigidbodyObject{
-    pos: Vec2,
-    vel: Vec2,
-    angle: f32,
-    angle_vel: f32,
+#[derive(Component, Debug, Clone)]
+#[derive(SchemaWrite, SchemaRead)]
+pub struct RigidbodyObject{
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub angle: f32,
+    pub angle_vel: f32,
 }
 #[derive(Component)]
-enum Collider{
+pub enum Collider{
     Rectangle{
         width: f32,
         height: f32
@@ -47,7 +51,7 @@ enum Collider{
 }
 
 #[derive(Component)]
-struct SimulationStepTimer(Timer);
+pub struct SimulationStepTimer(Timer);
 impl SimulationStepTimer{
     fn new()->Self{
         Self(Timer::new(Duration::from_millis(100), true))
@@ -59,6 +63,17 @@ impl SimulationStepTimer{
         timer.0.tick();
     }
 }
+pub trait SimulationStepTimerBuilder{
+    fn add_simulation_tick_system<Input, S>(self, system: impl IntoSystem<Input, System = S>)->Self
+        where S: SystemContainerTrait + 'static;
+}
+impl SimulationStepTimerBuilder for SchedulerBuilder{
+    fn add_simulation_tick_system<Input, S>(self, system: impl IntoSystem<Input, System = S>)->Self
+        where S: SystemContainerTrait + 'static
+    {
+        self.add_conditional_system(SimulationStepTimer::condition, system)
+    }
+}
 
 pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin{
@@ -68,26 +83,14 @@ impl Plugin for SimulationPlugin{
             .add_resource(SimulationStepTimer::new())
             .add_system(SimulationStepTimer::tick)
             
-            .add_start_system(debug_setup)
-            .add_conditional_system(SimulationStepTimer::condition, debug_rigidbodies)
-            .add_conditional_system(SimulationStepTimer::condition, apply_gravity)
-            .add_conditional_system(SimulationStepTimer::condition, move_rigidbodies)
+            .add_simulation_tick_system(debug_rigidbodies)
+            .add_simulation_tick_system(apply_gravity)
+            .add_simulation_tick_system(move_rigidbodies)
             .add_plugin(FirstFramePlugin)
     }
 }
 
-fn debug_setup(mut commands: ResMut<Commands>){
-    commands
-        .new_entity()
-        .add_component(Gravity{accel: -1.0})
-        .add_component(RigidbodyObject{
-            pos: Vec2::new(100.0, 100.0),
-            vel: Vec2::new(0.0, 0.0),
-            angle: 0.0,
-            angle_vel: 1.0,
-        })
-        .add_component(GameObject);
-}
+
 fn debug_rigidbodies(bodies: Query<&RigidbodyObject>){
     for body in bodies{
         println!("pos: {:?}, vel: {:?}", body.pos, body.vel)

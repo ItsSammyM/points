@@ -1,47 +1,189 @@
-use std::{net::{SocketAddr, UdpSocket}, println, time::{Duration, SystemTime}};
-
+use std::{collections::VecDeque, net::{SocketAddr, UdpSocket}, println, time::{Instant, SystemTime}};
+use ecs::prelude::*;
+use sdl3::{EventPump, event::Event, keyboard::Keycode, pixels::Color, render::{Canvas, FPoint, FRect}, video::Window};
+use shared::*;
 use renet::{ConnectionConfig, DefaultChannel, RenetClient};
 use renet_netcode::{ClientAuthentication, NetcodeClientTransport};
+
+
+#[derive(Component, Default)]
+struct UnresolvedServerMessages{
+    q: VecDeque<ServerClientMessage>
+}
+
+#[derive(Component)]
+struct RenetClientStruct{
+    client: RenetClient,
+    transport: NetcodeClientTransport,
+}
+impl RenetClientStruct{
+    fn new()->Self{
+        let client = RenetClient::new(ConnectionConfig::default());
+
+        // Setup transport layer using renet_netcode
+        let server_addr: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let current_time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
+        let authentication = ClientAuthentication::Unsecure {
+            server_addr,
+            client_id: 0,
+            user_data: None,
+            protocol_id: 0,
+        };
+
+        let transport = NetcodeClientTransport::new(current_time, authentication, socket).unwrap();
+    
+        Self { client, transport }
+    }
+}
+
+#[derive(Component)]
+struct SDLCanvas{
+    canvas: Canvas<Window>
+}
+#[derive(Component)]
+struct SDLEventPump{
+    event_pump: EventPump
+}
 
 fn main() {
     println!("Client Starting");
 
-    let mut client = RenetClient::new(ConnectionConfig::default());
+    let sdl = sdl3::init().expect("sdl failed to init");
+    let video = sdl.video().expect("sdl failed to get video");
+    let window = video
+        .window("Rust SDL3 2D + Controller", 800, 600)
+        .position_centered()
+        .build()
+        .expect("sdl failed to get window");
 
-    // Setup transport layer using renet_netcode
-    let server_addr: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let canvas = window.into_canvas();
+    let event_pump = sdl.event_pump().expect("sdl failed to create event pump");
 
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let current_time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
-    let authentication = ClientAuthentication::Unsecure {
-        server_addr,
-        client_id: 0,
-        user_data: None,
-        protocol_id: 0,
-    };
-
-    let mut transport = NetcodeClientTransport::new(current_time, authentication, socket).unwrap();
-
-    // Your gameplay loop
-    loop {
-        let delta_time = Duration::from_millis(16);
-        // Receive new messages and update client
-        client.update(delta_time);
-        transport.update(delta_time, &mut client).unwrap();
-        
-        if client.is_connected() {
-            // Receive message from server
-            while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
-                // Handle received message
-            }
-            
-            // Send message
-            client.send_message(DefaultChannel::ReliableOrdered, "client text");
-        }
+    SchedulerBuilder::new()
+        .add_resource(RenetClientStruct::new())
+        .add_resource(UnresolvedServerMessages::default())
+        .add_plugin(SimulationPlugin)
+        .add_resource(SDLCanvas{canvas})
+        .add_resource(SDLEventPump{event_pump})
+        .add_plugin(RunBlockingPlugin)
+        .add_simulation_tick_system(netcode_test_system)
+        .add_simulation_tick_system(resolve_server_messages)
+        .add_system(draw_canvas)
+        .add_system(event_pump_stuff)
+        .build_scheduler()
+        .run_blocking(60.0);
+}
+fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<UnresolvedServerMessages>, dt: Res<DeltaTime>){
+    let delta_time = dt.dt();
+    let RenetClientStruct { ref mut client, ref mut transport } = *net;
+    // Receive new messages and update client
+    transport.update(delta_time, client).unwrap();
+    client.update(delta_time);
     
-        // Send packets to server using the transport layer
-        let _ = transport.send_packets(&mut client);
+    if client.is_connected() {
+        // Receive message from server
+        while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
+            // Handle received message
+            if let Result::Ok(message) = ServerClientMessage::deserialize(message.to_vec()){
+                // println!("Server says: {:?}", message);
+                msgs.q.push_back(message);
+            }else{
+                println!("Server says: {:?}", message);
+            }
+        }
         
-        std::thread::sleep(delta_time); // Running at 60hz
+        // Send message
+        client.send_message(DefaultChannel::ReliableOrdered, "client text");
+    }
+
+    // Send packets to server using the transport layer
+    let _ = transport.send_packets(client);
+}
+
+
+
+
+fn resolve_server_messages(
+    mut unresolved_server_messages: ResMut<UnresolvedServerMessages>,
+    mut commands: ResMut<Commands>,
+    mut bodies: Query<(&NetcodeId, &mut RigidbodyObject)>
+){
+    while let Some(msg) = unresolved_server_messages.q.pop_front() {
+        resolve_server_message(msg, &mut commands, &mut bodies);
+    }
+}
+fn resolve_server_message(
+    msg: ServerClientMessage,
+    mut commands: &mut Commands,
+    bodies: &mut Query<(&NetcodeId, &mut RigidbodyObject)>
+){
+    match msg {
+        ServerClientMessage::ObjectData { netcode_id: netcode, rigidbody } => {
+            if let Some((_, body)) = bodies.iter_mut().find(|(id, _)|{**id == netcode}) {
+                **body = rigidbody;
+            }else{
+                spawn_object(&mut commands)
+                    .add_component(rigidbody);
+            }
+        },
+    }
+}
+fn spawn_object<'a>(commands: &'a mut Commands) -> EntitySpawnBuilder<'a> {
+    commands
+        .new_entity()
+        .add_component(RigidbodyObject{
+            pos: Vec2::new(0.0, 0.0),
+            vel: Vec2::new(0.0, 0.0),
+            angle: 0.0,
+            angle_vel: 0.0,
+        })
+        .add_component(NetcodeId(0))
+        .add_component(GameObject)
+}
+
+fn draw_canvas(
+    mut canvas: ResMut<SDLCanvas>,
+    bodies: Query<&RigidbodyObject>
+){
+    let canvas = &mut canvas.canvas;
+    // 1. Clear background
+    canvas.set_draw_color(Color::RGB(25, 25, 35));
+    canvas.clear();
+
+    // 2. Draw filled rectangle
+    canvas.set_draw_color(Color::RGB(80, 200, 120));
+    canvas.fill_rect(FRect::new(5.0, 5.0, 20.0, 20.0)).expect("driver failure");
+
+    // // 3. Draw rectangle outline
+    // canvas.set_draw_color(Color::RGB(255, 255, 255));
+    // canvas.draw_rect(FRect::new(50.0, 50.0, 700.0, 500.0)).expect("driver failure");
+
+    // // 4. Draw a line
+    // canvas.set_draw_color(Color::RGB(255, 100, 100));
+    // canvas.draw_line(FPoint::new(0.0, 0.0), FPoint::new(800.0, 600.0)).expect("driver failure");
+
+
+    for body in bodies {
+        let rect = FRect::new(body.pos.x, body.pos.y, 20.0, 20.0);
+        canvas.set_draw_color(Color::RGB(80, 200, 120));
+        canvas.fill_rect(rect).expect("driver failure");
+    }
+
+
+    canvas.present();
+}
+
+fn event_pump_stuff(
+    mut event_pump: ResMut<SDLEventPump>,
+    mut exit: ResMut<RunBlockingExit>
+){
+    for event in event_pump.event_pump.poll_iter() {
+        match event {
+            Event::Quit { .. } |
+            Event::KeyDown {keycode: Some(Keycode::Escape), ..} => exit.exit(),
+            _ => {}
+        }
     }
 }

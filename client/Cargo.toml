@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ecs = { git = "https://github.com/ItsSammyM/ecs.git", branch = "main" }
 sdl3 = { version = "0.18", features = ["build-from-source"] }
 renet = "*"
 renet_netcode = "*"
 wincode = "*"
+shared = {path = "../shared"}

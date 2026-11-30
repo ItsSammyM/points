@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 ecs = { git = "https://github.com/ItsSammyM/ecs.git", branch = "main" }
+wincode = {version = "*", features = ["derive"]}
