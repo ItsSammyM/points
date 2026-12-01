@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, net::{SocketAddr, UdpSocket}, println, time::{Instant, SystemTime}};
 use ecs::prelude::*;
-use sdl3::{EventPump, event::Event, keyboard::Keycode, pixels::Color, render::{Canvas, FPoint, FRect}, video::Window};
+use sdl3::{EventPump, GamepadSubsystem, event::Event, gamepad::Gamepad, keyboard::Keycode, pixels::Color, render::{Canvas, FPoint, FRect}, video::Window};
 use shared::*;
 use renet::{ConnectionConfig, DefaultChannel, RenetClient};
 use renet_netcode::{ClientAuthentication, NetcodeClientTransport};
@@ -46,6 +46,14 @@ struct SDLCanvas{
 struct SDLEventPump{
     event_pump: EventPump
 }
+#[derive(Component)]
+struct SDLGamepadSubsystem{
+    gamepad_subsystem: GamepadSubsystem
+}
+#[derive(Component)]
+struct GamepadToPlayerMap{
+    active_gamepad: Option<Gamepad>
+}
 
 fn main() {
     println!("Client Starting");
@@ -61,12 +69,16 @@ fn main() {
     let canvas = window.into_canvas();
     let event_pump = sdl.event_pump().expect("sdl failed to create event pump");
 
+    let gamepad_subsystem = sdl.gamepad().expect("sdl failed to create gamepad subsystem");
+
     SchedulerBuilder::new()
         .add_resource(RenetClientStruct::new())
         .add_resource(UnresolvedServerMessages::default())
-        .add_plugin(SimulationPlugin)
         .add_resource(SDLCanvas{canvas})
         .add_resource(SDLEventPump{event_pump})
+        .add_resource(SDLGamepadSubsystem{gamepad_subsystem})
+        .add_resource(GamepadToPlayerMap{active_gamepad: None})
+        .add_plugin(SimulationPlugin)
         .add_plugin(RunBlockingPlugin)
         .add_simulation_tick_system(netcode_test_system)
         .add_simulation_tick_system(resolve_server_messages)
@@ -177,13 +189,36 @@ fn draw_canvas(
 
 fn event_pump_stuff(
     mut event_pump: ResMut<SDLEventPump>,
-    mut exit: ResMut<RunBlockingExit>
+    mut exit: ResMut<RunBlockingExit>,
+    mut active_gamepad: ResMut<GamepadToPlayerMap>,
+    gamepad_subsystem: ResMut<GamepadSubsystem>,
 ){
     for event in event_pump.event_pump.poll_iter() {
         match event {
             Event::Quit { .. } |
             Event::KeyDown {keycode: Some(Keycode::Escape), ..} => exit.exit(),
+            
+            // Fires on startup for connected controllers AND when hotplugged
+            Event::ControllerDeviceAdded { which, .. } => {
+                if active_gamepad.active_gamepad.is_none() {
+                    if let Ok(gp) = gamepad_subsystem.open(sdl3::sys::joystick::SDL_JoystickID(which)) {
+                        println!("Connected: {}", gp.name().unwrap_or_default());
+                        active_gamepad.active_gamepad = Some(gp);
+                    }
+                }
+            }
+
+            // Clean up if the active controller is unplugged
+            Event::ControllerDeviceRemoved { which, .. } => {
+                if let Some(ref gp) = active_gamepad.active_gamepad {
+                    if gp.id().ok() == Some(sdl3::sys::joystick::SDL_JoystickID(which)) {
+                        println!("Controller disconnected");
+                        active_gamepad.active_gamepad = None;
+                    }
+                }
+            }
             _ => {}
+            
         }
     }
 }

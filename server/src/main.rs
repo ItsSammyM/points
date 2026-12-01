@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, time::{Duration, SystemTime}};
+use std::{collections::VecDeque, net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, println, time::{Duration, SystemTime}};
 use ecs::prelude::*;
 use renet::{ClientId, ConnectionConfig, DefaultChannel, RenetServer, ServerEvent};
 use renet_netcode::{NetcodeServerTransport, ServerAuthentication, ServerConfig};
@@ -31,7 +31,6 @@ impl RenetServerStruct{
 fn main() {
     println!("Server Starting");
     
-
     SchedulerBuilder::new()
         .add_resource(RenetServerStruct::new())
         .add_simulation_tick_system(server_example_system)
@@ -40,6 +39,8 @@ fn main() {
         .add_plugin(SimulationPlugin)
         .build_scheduler()
         .run_blocking(10.0);
+
+    println!("Server close")
 }
 fn debug_setup(mut commands: ResMut<Commands>){
     commands
