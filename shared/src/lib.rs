@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use ecs::prelude::*;
+
 pub use vec2::*;
 pub use server_client_message::*;
 use wincode::*;
@@ -80,13 +81,13 @@ impl Plugin for SimulationPlugin{
     fn add_plugin(self, builder: SchedulerBuilder)->SchedulerBuilder {
         builder
             .add_plugin(TimePlugin)
+            .add_plugin(FrameCountPlugin)
             .add_resource(SimulationStepTimer::new())
             .add_system(SimulationStepTimer::tick)
             
             .add_simulation_tick_system(debug_rigidbodies)
             .add_simulation_tick_system(apply_gravity)
             .add_simulation_tick_system(move_rigidbodies)
-            .add_plugin(FirstFramePlugin)
     }
 }
 
