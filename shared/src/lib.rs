@@ -8,17 +8,39 @@ use wincode::*;
 mod vec2;
 mod server_client_message;
 
-pub struct PlayerID;
+
+#[derive(Debug, Clone, Copy)]
+#[derive(SchemaWrite, SchemaRead)]
+pub struct PlayerID(u8);
+impl PlayerID {
+    pub fn new(id: u8)->Self{
+        Self(id)
+    }
+    pub fn id(&self)->u8{
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+#[derive(SchemaRead, SchemaWrite)]
+pub struct PlayerGameInput{
+    pub wish_move: Vec2
+}
+
 pub struct WorldSize(Vec2);
 
 
 
 #[derive(Component)]
-pub struct GameObject;
+pub struct GameObject{
+    pub netcode_id: NetcodeId
+}
 #[derive(Component)]
 pub struct BulletObject;
 #[derive(Component)]
-pub struct PlayerObject;
+pub struct PlayerObject{
+    pub player: PlayerID
+}
 #[derive(Component)]
 pub struct Gravity{
     pub accel: f32
@@ -85,18 +107,18 @@ impl Plugin for SimulationPlugin{
             .add_resource(SimulationStepTimer::new())
             .add_system(SimulationStepTimer::tick)
             
-            .add_simulation_tick_system(debug_rigidbodies)
+            // .add_simulation_tick_system(debug_rigidbodies)
             .add_simulation_tick_system(apply_gravity)
             .add_simulation_tick_system(move_rigidbodies)
     }
 }
 
 
-fn debug_rigidbodies(bodies: Query<&RigidbodyObject>){
-    for body in bodies{
-        println!("pos: {:?}, vel: {:?}", body.pos, body.vel)
-    }
-}
+// fn debug_rigidbodies(bodies: Query<&RigidbodyObject>){
+//     for body in bodies{
+//         println!("pos: {:?}, vel: {:?}", body.pos, body.vel)
+//     }
+// }
 fn move_rigidbodies(bodies: Query<&mut RigidbodyObject>){
     for mut body in bodies{
         let vel = body.vel;

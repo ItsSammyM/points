@@ -33,9 +33,11 @@ fn main() {
     
     SchedulerBuilder::new()
         .add_resource(RenetServerStruct::new())
+        .add_messages::<ServerClientMessage>()
         .add_simulation_tick_system(server_example_system)
         .add_start_system(debug_setup)
-        .add_system(send_rigidbodies_over_network)
+        .add_system(send_objects_over_network)
+        .add_system(process_client_input)
         .add_plugin(SimulationPlugin)
         .build_scheduler()
         .run_blocking(10.0);
@@ -45,27 +47,61 @@ fn main() {
 fn debug_setup(mut commands: ResMut<Commands>){
     commands
         .new_entity()
-        .add_component(Gravity{accel: -1.0})
+        .add_component(Gravity{accel: -0.1})
         .add_component(RigidbodyObject{
-            pos: Vec2::new(10.0, 1000.0),
+            pos: Vec2::new(50.0, 50.0),
+            vel: Vec2::new(0.0, 5.0),
+            angle: 0.0,
+            angle_vel: 1.0,
+        })
+        .add_component(GameObject{netcode_id: NetcodeId(0)});
+
+
+    commands
+        .new_entity()
+        .add_component(RigidbodyObject{
+            pos: Vec2::new(20.0, 20.0),
             vel: Vec2::new(0.0, 0.0),
             angle: 0.0,
             angle_vel: 1.0,
         })
-        .add_component(GameObject);
+        .add_component(GameObject{netcode_id: NetcodeId(1)})
+        .add_component(PlayerObject{player: PlayerID::new(0)});
 }
-fn send_rigidbodies_over_network(mut net: ResMut<RenetServerStruct>, query: Query<&RigidbodyObject>){
-    for body in query {
+fn send_objects_over_network(
+    mut net: ResMut<RenetServerStruct>,
+    query: Query<(&GameObject, &RigidbodyObject, Option<&PlayerObject>)>
+){
+    for (netcode_id, body, player) in query {
         net.server.broadcast_message(
             DefaultChannel::ReliableOrdered,
             ServerClientMessage::ObjectData {
-                netcode_id: NetcodeId(0),
-                rigidbody: body.clone()
+                netcode_id: netcode_id.netcode_id,
+                rigidbody: body.clone(),
+                player: player.map(|p|p.player)
             }.serialize()
         );
     }
 }
-fn server_example_system(mut net: ResMut<RenetServerStruct>, dt: Res<DeltaTime>){
+fn process_client_input(
+    messages: Res<Messages<ServerClientMessage>>,
+    mut message_reader: Local<MessageReader>,
+    mut players: Query<(&PlayerObject, &mut RigidbodyObject)>
+){
+    for msg in message_reader.iter(&messages){
+        match *msg {
+            ServerClientMessage::PlayerGameInput(player_game_input) => {
+                
+                for (_, body) in players.iter_mut() {
+                    (*body).vel = player_game_input.wish_move * 10.0;    
+                }
+
+            },
+            _ => {}
+        }
+    }
+}
+fn server_example_system(mut net: ResMut<RenetServerStruct>, dt: Res<DeltaTime>, mut messages: ResMut<Messages<ServerClientMessage>>){
     let delta_time = dt.dt();
 
     let RenetServerStruct { ref mut server, ref mut transport } = *net;
@@ -91,6 +127,12 @@ fn server_example_system(mut net: ResMut<RenetServerStruct>, dt: Res<DeltaTime>)
         // The enum DefaultChannel describe the channels used by the default configuration
         while let Some(message) = server.receive_message(client_id, DefaultChannel::ReliableOrdered) {
             // Handle received message
+             if let Result::Ok(message) = ServerClientMessage::deserialize(message.to_vec()){
+                // println!("Server says: {:?}", message);
+                messages.write(message);
+            }else{
+                println!("Client says: {:?}", message);
+            }
         }
     }
     // server.broadcast_message(DefaultChannel::ReliableOrdered, "server message");

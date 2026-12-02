@@ -1,9 +1,11 @@
 use std::{collections::VecDeque, net::{SocketAddr, UdpSocket}, println, time::{Instant, SystemTime}};
 use ecs::prelude::*;
-use sdl3::{EventPump, GamepadSubsystem, event::Event, gamepad::Gamepad, keyboard::Keycode, pixels::Color, render::{Canvas, FPoint, FRect}, video::Window};
+use rand::Rng;
+use sdl3::{EventPump, GamepadSubsystem, event::Event, gamepad::{Axis, Button, Gamepad}, keyboard::{Keycode, Scancode}, pixels::Color, render::{Canvas, FPoint, FRect}, video::Window};
 use shared::*;
 use renet::{ConnectionConfig, DefaultChannel, RenetClient};
 use renet_netcode::{ClientAuthentication, NetcodeClientTransport};
+use wincode::{SchemaRead, SchemaWrite};
 
 
 #[derive(Component, Default)]
@@ -19,6 +21,7 @@ struct RenetClientStruct{
 impl RenetClientStruct{
     fn new()->Self{
         let client = RenetClient::new(ConnectionConfig::default());
+        let mut rng = rand::rng();
 
         // Setup transport layer using renet_netcode
         let server_addr: SocketAddr = "127.0.0.1:5000".parse().unwrap();
@@ -27,7 +30,7 @@ impl RenetClientStruct{
         let current_time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
         let authentication = ClientAuthentication::Unsecure {
             server_addr,
-            client_id: 0,
+            client_id: rng.next_u64(),
             user_data: None,
             protocol_id: 0,
         };
@@ -50,10 +53,12 @@ struct SDLEventPump{
 struct SDLGamepadSubsystem{
     gamepad_subsystem: GamepadSubsystem
 }
+
 #[derive(Component)]
 struct GamepadToPlayerMap{
     active_gamepad: Option<Gamepad>
 }
+
 
 fn main() {
     println!("Client Starting");
@@ -120,7 +125,7 @@ fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Unre
 fn resolve_server_messages(
     mut unresolved_server_messages: ResMut<UnresolvedServerMessages>,
     mut commands: ResMut<Commands>,
-    mut bodies: Query<(&NetcodeId, &mut RigidbodyObject)>
+    mut bodies: Query<(&GameObject, &mut RigidbodyObject)>
 ){
     while let Some(msg) = unresolved_server_messages.q.pop_front() {
         resolve_server_message(msg, &mut commands, &mut bodies);
@@ -128,31 +133,24 @@ fn resolve_server_messages(
 }
 fn resolve_server_message(
     msg: ServerClientMessage,
-    mut commands: &mut Commands,
-    bodies: &mut Query<(&NetcodeId, &mut RigidbodyObject)>
+    commands: &mut Commands,
+    bodies: &mut Query<(&GameObject, &mut RigidbodyObject)>
 ){
     match msg {
-        ServerClientMessage::ObjectData { netcode_id: netcode, rigidbody } => {
-            if let Some((_, body)) = bodies.iter_mut().find(|(id, _)|{**id == netcode}) {
+        ServerClientMessage::ObjectData { netcode_id, rigidbody, player } => {
+            if let Some((_, body)) = bodies.iter_mut().find(|(id, _)|{id.netcode_id == netcode_id}) {
                 **body = rigidbody;
             }else{
-                spawn_object(&mut commands)
-                    .add_component(rigidbody);
+                let object = 
+                commands
+                    .new_entity()
+                    .add_component(rigidbody)
+                    .add_component(GameObject{netcode_id});
+                player.map(|player|object.add_component(PlayerObject{player}));
             }
         },
+        _ => {}
     }
-}
-fn spawn_object<'a>(commands: &'a mut Commands) -> EntitySpawnBuilder<'a> {
-    commands
-        .new_entity()
-        .add_component(RigidbodyObject{
-            pos: Vec2::new(0.0, 0.0),
-            vel: Vec2::new(0.0, 0.0),
-            angle: 0.0,
-            angle_vel: 0.0,
-        })
-        .add_component(NetcodeId(0))
-        .add_component(GameObject)
 }
 
 fn draw_canvas(
@@ -191,7 +189,8 @@ fn event_pump_stuff(
     mut event_pump: ResMut<SDLEventPump>,
     mut exit: ResMut<RunBlockingExit>,
     mut active_gamepad: ResMut<GamepadToPlayerMap>,
-    gamepad_subsystem: ResMut<GamepadSubsystem>,
+    gamepad_subsystem: ResMut<SDLGamepadSubsystem>,
+    mut client: ResMut<RenetClientStruct>,
 ){
     for event in event_pump.event_pump.poll_iter() {
         match event {
@@ -201,7 +200,7 @@ fn event_pump_stuff(
             // Fires on startup for connected controllers AND when hotplugged
             Event::ControllerDeviceAdded { which, .. } => {
                 if active_gamepad.active_gamepad.is_none() {
-                    if let Ok(gp) = gamepad_subsystem.open(sdl3::sys::joystick::SDL_JoystickID(which)) {
+                    if let Ok(gp) = gamepad_subsystem.gamepad_subsystem.open(sdl3::sys::joystick::SDL_JoystickID(which)) {
                         println!("Connected: {}", gp.name().unwrap_or_default());
                         active_gamepad.active_gamepad = Some(gp);
                     }
@@ -221,4 +220,53 @@ fn event_pump_stuff(
             
         }
     }
+
+    let mut game_input = PlayerGameInput{
+        wish_move: Vec2::new(0.0, 0.0)
+    };
+
+    let keys = event_pump.event_pump.keyboard_state();
+    if keys.is_scancode_pressed(Scancode::W) {
+        game_input.wish_move.y -= 1.0;
+    }
+    if keys.is_scancode_pressed(Scancode::S) {
+        game_input.wish_move.y += 1.0;
+    }
+    if keys.is_scancode_pressed(Scancode::A) {
+        game_input.wish_move.x -= 1.0;
+    }
+    if keys.is_scancode_pressed(Scancode::D) {
+        game_input.wish_move.x += 1.0;
+    }
+
+    const DEADZONE: f32 = 8000f32;
+    if let Some(ref gp) = active_gamepad.active_gamepad {
+        let raw_x = gp.axis(Axis::LeftX) as f32;
+        let raw_y = gp.axis(Axis::LeftY) as f32;
+
+        if raw_x.abs() > DEADZONE {
+            game_input.wish_move.x += raw_x / 32767.0;
+        }
+        if raw_y.abs() > DEADZONE {
+            game_input.wish_move.y += raw_y / 32767.0;
+        }
+
+        if gp.button(Button::DPadUp) {
+            game_input.wish_move.y -= 1.0;
+        }
+        if gp.button(Button::DPadDown) {
+            game_input.wish_move.y += 1.0;
+        }
+        if gp.button(Button::DPadLeft) {
+            game_input.wish_move.x -= 1.0;
+        }
+        if gp.button(Button::DPadRight) {
+            game_input.wish_move.x += 1.0;
+        }
+    }
+    client.client.send_message(
+        DefaultChannel::ReliableOrdered,
+        ServerClientMessage::PlayerGameInput(game_input).serialize()
+    );
+    
 }

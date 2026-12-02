@@ -1,4 +1,4 @@
-use crate::RigidbodyObject;
+use crate::{PlayerGameInput, PlayerID, PlayerObject, RigidbodyObject};
 use ecs::prelude::Component;
 use wincode::{SchemaRead, SchemaWrite};
 use wincode::error::ReadResult;
@@ -9,7 +9,9 @@ pub enum ServerClientMessage{
     ObjectData{
         netcode_id: NetcodeId,
         rigidbody: RigidbodyObject,
-    }
+        player: Option<PlayerID>
+    },
+    PlayerGameInput(PlayerGameInput)
 }
 impl ServerClientMessage{
     pub fn serialize(&self) -> Vec<u8> {
@@ -20,6 +22,6 @@ impl ServerClientMessage{
     }
 }
 
-#[derive(Debug, Component, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[derive(SchemaWrite, SchemaRead)]
 pub struct NetcodeId(pub usize);

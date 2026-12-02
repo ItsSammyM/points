@@ -10,3 +10,4 @@ renet = "*"
 renet_netcode = "*"
 wincode = "*"
 shared = {path = "../shared"}
+rand = "*"
