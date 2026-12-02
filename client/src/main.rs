@@ -1,17 +1,13 @@
-use std::{collections::VecDeque, net::{SocketAddr, UdpSocket}, println, time::{Instant, SystemTime}};
+use std::{collections::HashSet, net::{SocketAddr, UdpSocket}, println, time::SystemTime};
 use ecs::prelude::*;
 use rand::Rng;
-use sdl3::{EventPump, GamepadSubsystem, event::Event, gamepad::{Axis, Button, Gamepad}, keyboard::{Keycode, Scancode}, pixels::Color, render::{Canvas, FPoint, FRect}, video::Window};
+use sdl3::{
+    EventPump, GamepadSubsystem, event::Event, gamepad::{Axis, Button, Gamepad},
+    keyboard::{Keycode, Scancode}, pixels::Color, render::{Canvas, FRect}, video::Window
+};
 use shared::*;
 use renet::{ConnectionConfig, DefaultChannel, RenetClient};
 use renet_netcode::{ClientAuthentication, NetcodeClientTransport};
-use wincode::{SchemaRead, SchemaWrite};
-
-
-#[derive(Component, Default)]
-struct UnresolvedServerMessages{
-    q: VecDeque<ServerClientMessage>
-}
 
 #[derive(Component)]
 struct RenetClientStruct{
@@ -78,7 +74,7 @@ fn main() {
 
     SchedulerBuilder::new()
         .add_resource(RenetClientStruct::new())
-        .add_resource(UnresolvedServerMessages::default())
+        .add_messages::<ServerClientMessage>()
         .add_resource(SDLCanvas{canvas})
         .add_resource(SDLEventPump{event_pump})
         .add_resource(SDLGamepadSubsystem{gamepad_subsystem})
@@ -92,7 +88,7 @@ fn main() {
         .build_scheduler()
         .run_blocking(60.0);
 }
-fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<UnresolvedServerMessages>, dt: Res<DeltaTime>){
+fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Messages<ServerClientMessage>>, dt: Res<DeltaTime>){
     let delta_time = dt.dt();
     let RenetClientStruct { ref mut client, ref mut transport } = *net;
     // Receive new messages and update client
@@ -101,18 +97,18 @@ fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Unre
     
     if client.is_connected() {
         // Receive message from server
-        while let Some(message) = client.receive_message(DefaultChannel::ReliableOrdered) {
+        while let Some(message) = client.receive_message(DefaultChannel::Unreliable) {
             // Handle received message
             if let Result::Ok(message) = ServerClientMessage::deserialize(message.to_vec()){
                 // println!("Server says: {:?}", message);
-                msgs.q.push_back(message);
+                msgs.write(message);
             }else{
                 println!("Server says: {:?}", message);
             }
         }
         
         // Send message
-        client.send_message(DefaultChannel::ReliableOrdered, "client text");
+        // client.send_message(DefaultChannel::ReliableOrdered, "client text");
     }
 
     // Send packets to server using the transport layer
@@ -123,33 +119,31 @@ fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Unre
 
 
 fn resolve_server_messages(
-    mut unresolved_server_messages: ResMut<UnresolvedServerMessages>,
+    messages: Res<Messages<ServerClientMessage>>,
+    mut msg_reader: Local<MessageReader>,
     mut commands: ResMut<Commands>,
-    mut bodies: Query<(&GameObject, &mut RigidbodyObject)>
+    mut bodies: Query<(&GameObject, &mut RigidbodyObject)>,
+
+    mut already_spawned: Local<HashSet<NetcodeId>>
 ){
-    while let Some(msg) = unresolved_server_messages.q.pop_front() {
-        resolve_server_message(msg, &mut commands, &mut bodies);
-    }
-}
-fn resolve_server_message(
-    msg: ServerClientMessage,
-    commands: &mut Commands,
-    bodies: &mut Query<(&GameObject, &mut RigidbodyObject)>
-){
-    match msg {
-        ServerClientMessage::ObjectData { netcode_id, rigidbody, player } => {
-            if let Some((_, body)) = bodies.iter_mut().find(|(id, _)|{id.netcode_id == netcode_id}) {
-                **body = rigidbody;
-            }else{
+    already_spawned.clear();
+    for msg in msg_reader.iter(&messages) {
+        if let ServerClientMessage::ObjectData { netcode_id, rigidbody, player } = *msg {
+            if let Some((_, body)) = bodies.iter_mut().find(|(id, _)|{id.netcode_id == *netcode_id}) {
+                **body = rigidbody.clone();
+            }else if !already_spawned.contains(netcode_id) {
+
                 let object = 
                 commands
                     .new_entity()
-                    .add_component(rigidbody)
-                    .add_component(GameObject{netcode_id});
+                    .add_component(rigidbody.clone())
+                    .add_component(GameObject{netcode_id: *netcode_id});
                 player.map(|player|object.add_component(PlayerObject{player}));
+
+                println!("OBJECT SPAWNED");
+                already_spawned.insert(*netcode_id);
             }
-        },
-        _ => {}
+        }
     }
 }
 
@@ -265,7 +259,7 @@ fn event_pump_stuff(
         }
     }
     client.client.send_message(
-        DefaultChannel::ReliableOrdered,
+        DefaultChannel::Unreliable,
         ServerClientMessage::PlayerGameInput(game_input).serialize()
     );
     

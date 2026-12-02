@@ -22,6 +22,6 @@ impl ServerClientMessage{
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[derive(SchemaWrite, SchemaRead)]
 pub struct NetcodeId(pub usize);

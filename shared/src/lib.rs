@@ -77,7 +77,7 @@ pub enum Collider{
 pub struct SimulationStepTimer(Timer);
 impl SimulationStepTimer{
     fn new()->Self{
-        Self(Timer::new(Duration::from_millis(100), true))
+        Self(Timer::new(Duration::from_millis(1000/30), true))
     }
     fn condition(timer: Res<SimulationStepTimer>)->bool{
         timer.0.just_finished()

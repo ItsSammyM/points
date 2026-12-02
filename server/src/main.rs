@@ -36,11 +36,11 @@ fn main() {
         .add_messages::<ServerClientMessage>()
         .add_simulation_tick_system(server_example_system)
         .add_start_system(debug_setup)
-        .add_system(send_objects_over_network)
-        .add_system(process_client_input)
+        .add_simulation_tick_system(send_objects_over_network)
+        .add_simulation_tick_system(process_client_input)
         .add_plugin(SimulationPlugin)
         .build_scheduler()
-        .run_blocking(10.0);
+        .run_blocking(60.0);
 
     println!("Server close")
 }
@@ -74,7 +74,7 @@ fn send_objects_over_network(
 ){
     for (netcode_id, body, player) in query {
         net.server.broadcast_message(
-            DefaultChannel::ReliableOrdered,
+            DefaultChannel::Unreliable,
             ServerClientMessage::ObjectData {
                 netcode_id: netcode_id.netcode_id,
                 rigidbody: body.clone(),
@@ -125,7 +125,7 @@ fn server_example_system(mut net: ResMut<RenetServerStruct>, dt: Res<DeltaTime>,
     // Receive message from channel
     for client_id in server.clients_id() {
         // The enum DefaultChannel describe the channels used by the default configuration
-        while let Some(message) = server.receive_message(client_id, DefaultChannel::ReliableOrdered) {
+        while let Some(message) = server.receive_message(client_id, DefaultChannel::Unreliable) {
             // Handle received message
              if let Result::Ok(message) = ServerClientMessage::deserialize(message.to_vec()){
                 // println!("Server says: {:?}", message);
