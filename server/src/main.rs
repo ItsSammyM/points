@@ -1,8 +1,13 @@
-use std::{collections::VecDeque, net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, println, time::{Duration, SystemTime}};
+use std::{collections::HashMap, net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, println, time::SystemTime};
 use ecs::prelude::*;
 use renet::{ClientId, ConnectionConfig, DefaultChannel, RenetServer, ServerEvent};
 use renet_netcode::{NetcodeServerTransport, ServerAuthentication, ServerConfig};
 use shared::*;
+
+#[derive(Component)]
+struct Players{
+    players: HashMap<(ClientId, u8), PlayerID>
+}
 
 #[derive(Component)]
 struct RenetServerStruct{
@@ -33,16 +38,16 @@ fn main() {
     
     SchedulerBuilder::new()
         .add_resource(RenetServerStruct::new())
-        .add_messages::<ServerClientMessage>()
+        .add_messages::<(ToServerMessage, ClientId)>()
+        .add_resource(Players{players: HashMap::new()})
         .add_simulation_tick_system(server_example_system)
         .add_start_system(debug_setup)
         .add_simulation_tick_system(send_objects_over_network)
-        .add_simulation_tick_system(process_client_input)
+        .add_simulation_tick_system(update_from_client_game_input)
+        .add_simulation_tick_system(process_client_join_request)
         .add_plugin(SimulationPlugin)
         .build_scheduler()
         .run_blocking(60.0);
-
-    println!("Server close")
 }
 fn debug_setup(mut commands: ResMut<Commands>){
     commands
@@ -55,18 +60,6 @@ fn debug_setup(mut commands: ResMut<Commands>){
             angle_vel: 1.0,
         })
         .add_component(GameObject{netcode_id: NetcodeId(0)});
-
-
-    commands
-        .new_entity()
-        .add_component(RigidbodyObject{
-            pos: Vec2::new(20.0, 20.0),
-            vel: Vec2::new(0.0, 0.0),
-            angle: 0.0,
-            angle_vel: 1.0,
-        })
-        .add_component(GameObject{netcode_id: NetcodeId(1)})
-        .add_component(PlayerObject{player: PlayerID::new(0)});
 }
 fn send_objects_over_network(
     mut net: ResMut<RenetServerStruct>,
@@ -75,7 +68,7 @@ fn send_objects_over_network(
     for (netcode_id, body, player) in query {
         net.server.broadcast_message(
             DefaultChannel::Unreliable,
-            ServerClientMessage::ObjectData {
+            ToClientMessage::ObjectData {
                 netcode_id: netcode_id.netcode_id,
                 rigidbody: body.clone(),
                 player: player.map(|p|p.player)
@@ -83,25 +76,60 @@ fn send_objects_over_network(
         );
     }
 }
-fn process_client_input(
-    messages: Res<Messages<ServerClientMessage>>,
+fn update_from_client_game_input(
+    messages: Res<Messages<(ToServerMessage, ClientId)>>,
     mut message_reader: Local<MessageReader>,
     mut players: Query<(&PlayerObject, &mut RigidbodyObject)>
 ){
     for msg in message_reader.iter(&messages){
-        match *msg {
-            ServerClientMessage::PlayerGameInput(player_game_input) => {
+        if let (ToServerMessage::PlayerGameInput(player_game_input), _) = *msg {   
+
+            for (player, body) in players.iter_mut() {
                 
-                for (_, body) in players.iter_mut() {
+                if let Some(player_game_input) = player_game_input.get(&player.player) {
                     (*body).vel = player_game_input.wish_move * 10.0;    
                 }
-
-            },
-            _ => {}
+            }
         }
     }
 }
-fn server_example_system(mut net: ResMut<RenetServerStruct>, dt: Res<DeltaTime>, mut messages: ResMut<Messages<ServerClientMessage>>){
+fn process_client_join_request(
+    messages: Res<Messages<(ToServerMessage, ClientId)>>,
+    mut message_reader: Local<MessageReader>,
+    mut commands: ResMut<Commands>,
+    mut players: ResMut<Players>,
+    mut server: ResMut<RenetServerStruct>,
+){
+    for msg in message_reader.iter(&messages){
+        let (ToServerMessage::JoinGameRequest{num_players}, client_id) = *msg else {break};
+        let mut response = HashMap::new();
+
+        for player in 0u8..*num_players {
+            let unused_player_id = PlayerID::new(1 + players.players.iter().fold(0, |_, (_,id)|id.id()));
+            players.players.insert((*client_id, player), unused_player_id);
+            response.insert(player, unused_player_id);
+            commands
+                .new_entity()
+                .add_component(RigidbodyObject{
+                    pos: Vec2::new(20.0, 20.0),
+                    vel: Vec2::new(0.0, 0.0),
+                    angle: 0.0,
+                    angle_vel: 0.0,
+                })
+                .add_component(GameObject{netcode_id: NetcodeId(1)})
+                .add_component(PlayerObject{player: unused_player_id});
+            println!("Player joined. PlayerID: {:?}", unused_player_id);
+        }
+
+        server.server.send_message(*client_id, DefaultChannel::ReliableOrdered, ToClientMessage::JoinGameResponse { player_ids: response }.serialize());
+    }
+}
+fn server_example_system(
+    mut net: ResMut<RenetServerStruct>,
+    dt: Res<DeltaTime>,
+    mut messages: ResMut<Messages<(ToServerMessage, ClientId)>>,
+
+){
     let delta_time = dt.dt();
 
     let RenetServerStruct { ref mut server, ref mut transport } = *net;
@@ -127,9 +155,9 @@ fn server_example_system(mut net: ResMut<RenetServerStruct>, dt: Res<DeltaTime>,
         // The enum DefaultChannel describe the channels used by the default configuration
         while let Some(message) = server.receive_message(client_id, DefaultChannel::Unreliable) {
             // Handle received message
-             if let Result::Ok(message) = ServerClientMessage::deserialize(message.to_vec()){
-                // println!("Server says: {:?}", message);
-                messages.write(message);
+             if let Result::Ok(message) = ToServerMessage::deserialize(message.to_vec()){
+                println!("Client says: {:?}", message);
+                messages.write((message, client_id));
             }else{
                 println!("Client says: {:?}", message);
             }

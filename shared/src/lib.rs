@@ -9,7 +9,7 @@ mod vec2;
 mod server_client_message;
 
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 #[derive(SchemaWrite, SchemaRead)]
 pub struct PlayerID(u8);
 impl PlayerID {
@@ -27,7 +27,7 @@ pub struct PlayerGameInput{
     pub wish_move: Vec2
 }
 
-pub struct WorldSize(Vec2);
+// pub struct WorldSize(Vec2);
 
 
 

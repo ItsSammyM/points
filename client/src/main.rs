@@ -1,4 +1,4 @@
-use std::{collections::HashSet, net::{SocketAddr, UdpSocket}, println, time::SystemTime};
+use std::{collections::{HashMap, HashSet}, net::{SocketAddr, UdpSocket}, println, time::SystemTime};
 use ecs::prelude::*;
 use rand::Rng;
 use sdl3::{
@@ -38,6 +38,11 @@ impl RenetClientStruct{
 }
 
 #[derive(Component)]
+struct MyPlayers{
+    players: HashMap<u8, PlayerID>
+}
+
+#[derive(Component)]
 struct SDLCanvas{
     canvas: Canvas<Window>
 }
@@ -74,21 +79,23 @@ fn main() {
 
     SchedulerBuilder::new()
         .add_resource(RenetClientStruct::new())
-        .add_messages::<ServerClientMessage>()
+        .add_messages::<ToClientMessage>()
         .add_resource(SDLCanvas{canvas})
         .add_resource(SDLEventPump{event_pump})
         .add_resource(SDLGamepadSubsystem{gamepad_subsystem})
+        .add_resource(MyPlayers{players: HashMap::new()})
         .add_resource(GamepadToPlayerMap{active_gamepad: None})
         .add_plugin(SimulationPlugin)
         .add_plugin(RunBlockingPlugin)
-        .add_simulation_tick_system(netcode_test_system)
-        .add_simulation_tick_system(resolve_server_messages)
+        .add_simulation_tick_system(client_netcode)
+        .add_simulation_tick_system(process_server_join_response)
+        .add_simulation_tick_system(update_and_spawn_server_objects)
         .add_system(draw_canvas)
         .add_system(event_pump_stuff)
         .build_scheduler()
         .run_blocking(60.0);
 }
-fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Messages<ServerClientMessage>>, dt: Res<DeltaTime>){
+fn client_netcode(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Messages<ToClientMessage>>, dt: Res<DeltaTime>){
     let delta_time = dt.dt();
     let RenetClientStruct { ref mut client, ref mut transport } = *net;
     // Receive new messages and update client
@@ -99,8 +106,8 @@ fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Mess
         // Receive message from server
         while let Some(message) = client.receive_message(DefaultChannel::Unreliable) {
             // Handle received message
-            if let Result::Ok(message) = ServerClientMessage::deserialize(message.to_vec()){
-                // println!("Server says: {:?}", message);
+            if let Result::Ok(message) = ToClientMessage::deserialize(message.to_vec()){
+                println!("Server says: {:?}", message);
                 msgs.write(message);
             }else{
                 println!("Server says: {:?}", message);
@@ -116,10 +123,22 @@ fn netcode_test_system(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Mess
 }
 
 
+fn process_server_join_response(
+    messages: Res<Messages<ToClientMessage>>,
+    mut msg_reader: Local<MessageReader>,
 
+    mut my_players: ResMut<MyPlayers>
+){
+    for msg in msg_reader.iter(&messages){
+        let ToClientMessage::JoinGameResponse { player_ids } = *msg else {break};
+        for (my_id, player_id) in player_ids {
+            my_players.players.insert(*my_id, *player_id);
+        }
+    }
+}
 
-fn resolve_server_messages(
-    messages: Res<Messages<ServerClientMessage>>,
+fn update_and_spawn_server_objects(
+    messages: Res<Messages<ToClientMessage>>,
     mut msg_reader: Local<MessageReader>,
     mut commands: ResMut<Commands>,
     mut bodies: Query<(&GameObject, &mut RigidbodyObject)>,
@@ -128,7 +147,7 @@ fn resolve_server_messages(
 ){
     already_spawned.clear();
     for msg in msg_reader.iter(&messages) {
-        if let ServerClientMessage::ObjectData { netcode_id, rigidbody, player } = *msg {
+        if let ToClientMessage::ObjectData { netcode_id, rigidbody, player } = *msg {
             if let Some((_, body)) = bodies.iter_mut().find(|(id, _)|{id.netcode_id == *netcode_id}) {
                 **body = rigidbody.clone();
             }else if !already_spawned.contains(netcode_id) {
@@ -184,12 +203,15 @@ fn event_pump_stuff(
     mut exit: ResMut<RunBlockingExit>,
     mut active_gamepad: ResMut<GamepadToPlayerMap>,
     gamepad_subsystem: ResMut<SDLGamepadSubsystem>,
+
     mut client: ResMut<RenetClientStruct>,
+    my_players: Res<MyPlayers>,
 ){
     for event in event_pump.event_pump.poll_iter() {
         match event {
             Event::Quit { .. } |
             Event::KeyDown {keycode: Some(Keycode::Escape), ..} => exit.exit(),
+            Event::KeyDown {keycode: Some(Keycode::R), ..} => client.client.send_message(DefaultChannel::ReliableOrdered, ToServerMessage::JoinGameRequest { num_players: 1 }.serialize()),
             
             // Fires on startup for connected controllers AND when hotplugged
             Event::ControllerDeviceAdded { which, .. } => {
@@ -258,9 +280,14 @@ fn event_pump_stuff(
             game_input.wish_move.x += 1.0;
         }
     }
+
+    let Some(&player) = my_players.players.get(&0) else {return};
+    let mut out = HashMap::new();
+    out.insert(player, game_input);
+
     client.client.send_message(
         DefaultChannel::Unreliable,
-        ServerClientMessage::PlayerGameInput(game_input).serialize()
+        ToServerMessage::PlayerGameInput(out).serialize()
     );
     
 }
