@@ -43,4 +43,4 @@ impl ToClientMessage{
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[derive(SchemaWrite, SchemaRead)]
-pub struct NetcodeId(pub usize);
+pub struct NetcodeId(pub u32);

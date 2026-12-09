@@ -11,12 +11,12 @@ mod server_client_message;
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 #[derive(SchemaWrite, SchemaRead)]
-pub struct PlayerID(u8);
+pub struct PlayerID(u32);
 impl PlayerID {
-    pub fn new(id: u8)->Self{
+    pub fn new(id: u32)->Self{
         Self(id)
     }
-    pub fn id(&self)->u8{
+    pub fn id(&self)->u32{
         self.0
     }
 }
@@ -106,6 +106,7 @@ impl Plugin for SimulationPlugin{
             .add_plugin(FrameCountPlugin)
             .add_resource(SimulationStepTimer::new())
             .add_system(SimulationStepTimer::tick)
+            .add_resource(IdGenerator::new())
             
             // .add_simulation_tick_system(debug_rigidbodies)
             .add_simulation_tick_system(apply_gravity)
@@ -129,5 +130,19 @@ fn move_rigidbodies(bodies: Query<&mut RigidbodyObject>){
 fn apply_gravity(query: Query<(&mut RigidbodyObject, &Gravity)>){
     for (mut body, gravity) in query {
         body.vel.y += gravity.accel;
+    }
+}
+
+
+#[derive(Component)]
+pub struct IdGenerator{
+    current: std::ops::RangeFrom<u32>,
+}
+impl IdGenerator{
+    pub fn new()->Self{
+        Self{current: 0..}
+    }
+    pub fn next(&mut self) -> u32 {
+        self.current.next().unwrap()
     }
 }

@@ -116,7 +116,7 @@ dependencies = [
 [[package]]
 name = "ecs"
 version = "0.1.0"
-source = "git+https://github.com/ItsSammyM/ecs.git?branch=main#f9d849b59730c8f4171b1eaadf87f706818f3164"
+source = "git+https://github.com/ItsSammyM/ecs.git?branch=main#71fc6b64ad2d5b5851660a4c98324e57d11e51e1"
 dependencies = [
  "ecs-macros",
 ]
@@ -124,7 +124,7 @@ dependencies = [
 [[package]]
 name = "ecs-macros"
 version = "0.1.0"
-source = "git+https://github.com/ItsSammyM/ecs.git?branch=main#f9d849b59730c8f4171b1eaadf87f706818f3164"
+source = "git+https://github.com/ItsSammyM/ecs.git?branch=main#71fc6b64ad2d5b5851660a4c98324e57d11e51e1"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -1,41 +1,15 @@
-use std::{collections::{HashMap, HashSet}, net::{SocketAddr, UdpSocket}, println, time::SystemTime};
+use std::{collections::{HashMap, HashSet}, println};
 use ecs::prelude::*;
-use rand::Rng;
 use sdl3::{
     EventPump, GamepadSubsystem, event::Event, gamepad::{Axis, Button, Gamepad},
     keyboard::{Keycode, Scancode}, pixels::Color, render::{Canvas, FRect}, video::Window
 };
 use shared::*;
-use renet::{ConnectionConfig, DefaultChannel, RenetClient};
-use renet_netcode::{ClientAuthentication, NetcodeClientTransport};
+use renet::DefaultChannel;
 
-#[derive(Component)]
-struct RenetClientStruct{
-    client: RenetClient,
-    transport: NetcodeClientTransport,
-}
-impl RenetClientStruct{
-    fn new()->Self{
-        let client = RenetClient::new(ConnectionConfig::default());
-        let mut rng = rand::rng();
+use crate::client_plugin::{ClientPlugin, RenetClientStruct};
 
-        // Setup transport layer using renet_netcode
-        let server_addr: SocketAddr = "127.0.0.1:5000".parse().unwrap();
-
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let current_time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
-        let authentication = ClientAuthentication::Unsecure {
-            server_addr,
-            client_id: rng.next_u64(),
-            user_data: None,
-            protocol_id: 0,
-        };
-
-        let transport = NetcodeClientTransport::new(current_time, authentication, socket).unwrap();
-    
-        Self { client, transport }
-    }
-}
+mod client_plugin;
 
 #[derive(Component)]
 struct MyPlayers{
@@ -78,8 +52,8 @@ fn main() {
     let gamepad_subsystem = sdl.gamepad().expect("sdl failed to create gamepad subsystem");
 
     SchedulerBuilder::new()
-        .add_resource(RenetClientStruct::new())
         .add_messages::<ToClientMessage>()
+        .add_plugin(ClientPlugin)
         .add_resource(SDLCanvas{canvas})
         .add_resource(SDLEventPump{event_pump})
         .add_resource(SDLGamepadSubsystem{gamepad_subsystem})
@@ -87,39 +61,12 @@ fn main() {
         .add_resource(GamepadToPlayerMap{active_gamepad: None})
         .add_plugin(SimulationPlugin)
         .add_plugin(RunBlockingPlugin)
-        .add_simulation_tick_system(client_netcode)
         .add_simulation_tick_system(process_server_join_response)
         .add_simulation_tick_system(update_and_spawn_server_objects)
         .add_system(draw_canvas)
         .add_system(event_pump_stuff)
         .build_scheduler()
         .run_blocking(60.0);
-}
-fn client_netcode(mut net: ResMut<RenetClientStruct>, mut msgs: ResMut<Messages<ToClientMessage>>, dt: Res<DeltaTime>){
-    let delta_time = dt.dt();
-    let RenetClientStruct { ref mut client, ref mut transport } = *net;
-    // Receive new messages and update client
-    transport.update(delta_time, client).unwrap();
-    client.update(delta_time);
-    
-    if client.is_connected() {
-        // Receive message from server
-        while let Some(message) = client.receive_message(DefaultChannel::Unreliable) {
-            // Handle received message
-            if let Result::Ok(message) = ToClientMessage::deserialize(message.to_vec()){
-                println!("Server says: {:?}", message);
-                msgs.write(message);
-            }else{
-                println!("Server says: {:?}", message);
-            }
-        }
-        
-        // Send message
-        // client.send_message(DefaultChannel::ReliableOrdered, "client text");
-    }
-
-    // Send packets to server using the transport layer
-    let _ = transport.send_packets(client);
 }
 
 
@@ -175,10 +122,6 @@ fn draw_canvas(
     canvas.set_draw_color(Color::RGB(25, 25, 35));
     canvas.clear();
 
-    // 2. Draw filled rectangle
-    canvas.set_draw_color(Color::RGB(80, 200, 120));
-    canvas.fill_rect(FRect::new(5.0, 5.0, 20.0, 20.0)).expect("driver failure");
-
     // // 3. Draw rectangle outline
     // canvas.set_draw_color(Color::RGB(255, 255, 255));
     // canvas.draw_rect(FRect::new(50.0, 50.0, 700.0, 500.0)).expect("driver failure");
@@ -211,8 +154,13 @@ fn event_pump_stuff(
         match event {
             Event::Quit { .. } |
             Event::KeyDown {keycode: Some(Keycode::Escape), ..} => exit.exit(),
-            Event::KeyDown {keycode: Some(Keycode::R), ..} => client.client.send_message(DefaultChannel::ReliableOrdered, ToServerMessage::JoinGameRequest { num_players: 1 }.serialize()),
-            
+            Event::KeyDown {keycode: Some(Keycode::R), ..} => {
+                println!("sending message");
+                client.client.send_message(
+                    DefaultChannel::ReliableOrdered,
+                    ToServerMessage::JoinGameRequest { num_players: 1 }.serialize()
+                );
+            }
             // Fires on startup for connected controllers AND when hotplugged
             Event::ControllerDeviceAdded { which, .. } => {
                 if active_gamepad.active_gamepad.is_none() {
